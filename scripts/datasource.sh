@@ -3,6 +3,8 @@
 #   bash scripts/datasource.sh           # read only: prints the current value
 #   bash scripts/datasource.sh api       # read past days, today and Core data from gx-api (Cloudflare)
 #   bash scripts/datasource.sh sheets    # ROLLBACK: back to GX Core's Sheets cache, no deploy
+#   bash scripts/datasource.sh check     # run ?action=loadprobe (month to date, no cache) for every
+#                                        # store and say whether any read fell back to Sheets
 # Cutover rule (Sky, 2026-11-24): flip to api only after gx-api /v1/health shows 14 clean days AND
 # Sky says yes in chat. Uses the app's ?action=datasource route (dutchie_proxy.gs), secret-gated.
 # The live /exec address is read from GX Core config, the same way gxengine.sh finds it.
@@ -10,8 +12,8 @@ cd "$(dirname "$0")/.." || exit 1
 GXCORE="https://script.google.com/macros/s/AKfycbx9mjeCBbDpxNYaqBv2hyZaO1hpbGG6PZM9AebFdwl0UwkdtRCGSWrH-8ohEtdF1K_6/exec"
 
 case "$1" in
-  ""|api|sheets) ;;
-  *) echo "usage: bash scripts/datasource.sh [api|sheets]"; exit 2 ;;
+  ""|api|sheets|check) ;;
+  *) echo "usage: bash scripts/datasource.sh [api|sheets|check]"; exit 2 ;;
 esac
 if [ ! -f .gx_deploy_secret ]; then echo "! no .gx_deploy_secret here"; exit 1; fi
 SEC=$(tr -d '\n' < .gx_deploy_secret)
@@ -40,6 +42,29 @@ except Exception: print('')")
   [ -n "$EXEC" ] && break
 done
 if [ -z "$EXEC" ]; then echo "! could not find Sales' live address in GX Core config"; exit 1; fi
+
+if [ "$1" = "check" ]; then
+  echo "now:  $(fetch "$EXEC?action=datasource&secret=$SEC")"
+  # Six stores uncached can approach the execution limit, so ask one store per call.
+  for s in Bend Center Commercial Hillsboro "Portland%20Rd" "River%20Rd"; do
+    fetch "$EXEC?action=loadprobe&store=$s&nocache=1&secret=$SEC" | python3 -c "
+import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print('  ! no JSON reply'); sys.exit(0)
+rows = d if isinstance(d, list) else (d.get('stores') or d.get('results') or [d])
+for r in rows:
+    marks = r.get('marks') or []
+    steps = [str(m.get('step')) for m in marks]
+    fb = [m for m in marks if 'fallback' in str(m.get('step'))]
+    print('  %-12s net_sales=%s settled_days=%s from_api=%s fallback=%s error=%s' % (
+        r.get('store'), r.get('net_sales'), r.get('settled_days'),
+        'YES' if 'settled_source_api' in steps else 'NO',
+        'NONE' if not fb else json.dumps(fb), r.get('error')))"
+  done
+  exit 0
+fi
 
 if [ -n "$1" ]; then
   echo "set:  $(fetch "$EXEC?action=datasource&set=$1&secret=$SEC")"

@@ -5,6 +5,8 @@
 #   bash scripts/datasource.sh sheets    # ROLLBACK: back to GX Core's Sheets cache, no deploy
 #   bash scripts/datasource.sh check     # run ?action=loadprobe (month to date, no cache) for every
 #                                        # store and say whether any read fell back to Sheets
+#   bash scripts/datasource.sh check 2026-11-17   # same, from that date: a range no browser asked
+#                                        # for, so Sales' 1-hour settled-days cache cannot answer it
 # Cutover rule (Sky, 2026-11-24): flip to api only after gx-api /v1/health shows 14 clean days AND
 # Sky says yes in chat. Uses the app's ?action=datasource route (dutchie_proxy.gs), secret-gated.
 # The live /exec address is read from GX Core config, the same way gxengine.sh finds it.
@@ -47,7 +49,7 @@ if [ "$1" = "check" ]; then
   echo "now:  $(fetch "$EXEC?action=datasource&secret=$SEC")"
   # Six stores uncached can approach the execution limit, so ask one store per call.
   for s in Bend Center Commercial Hillsboro "Portland%20Rd" "River%20Rd"; do
-    fetch "$EXEC?action=loadprobe&store=$s&nocache=1&secret=$SEC" | python3 -c "
+    fetch "$EXEC?action=loadprobe&store=$s&nocache=1${2:+&from=$2}&secret=$SEC" | python3 -c "
 import json,sys
 try:
     d=json.load(sys.stdin)
@@ -58,10 +60,10 @@ for r in rows:
     marks = r.get('marks') or []
     steps = [str(m.get('step')) for m in marks]
     fb = [m for m in marks if 'fallback' in str(m.get('step'))]
-    print('  %-12s net_sales=%s settled_days=%s from_api=%s fallback=%s error=%s' % (
-        r.get('store'), r.get('net_sales'), r.get('settled_days'),
-        'YES' if 'settled_source_api' in steps else 'NO',
-        'NONE' if not fb else json.dumps(fb), r.get('error')))"
+    src = ('FALLBACK ' + json.dumps(fb)) if fb else 'api' if 'settled_source_api' in steps \
+        else 'cache (1h, source not shown)' if 'settled_cache_hit' in steps else 'sheets'
+    print('  %-12s net_sales=%s settled_days=%s settled_from=%s error=%s' % (
+        r.get('store'), r.get('net_sales'), r.get('settled_days'), src, r.get('error')))"
   done
   exit 0
 fi

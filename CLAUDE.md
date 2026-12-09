@@ -296,8 +296,9 @@ Hist: "IncludeDetail" · "pulled ONCE" · "Today's hop" · "Phones don't poll" �
 - **The fallback is the point:** gx-api's answer is used only when it is a 200, ok, and has a row
   for EVERY day asked. Short, refused, failed or odd → Sheets for that call, with a
   `settled_api_fallback` probe mark. These numbers are reconciled against bank deposits.
-- Flip: `?action=datasource&set=api|sheets&secret=…` (no `set` reads it). No deploy; `sheets` is
-  the rollback. Only after gx-api's `/v1/health` shows 14 clean days AND Sky says so.
+- Flip: `bash scripts/datasource.sh api|sheets` (no argument reads it), which calls
+  `?action=datasource&set=…&secret=…`. No deploy; `sheets` is the rollback. Use the script: the hub's
+  secret guard blocks ad-hoc commands that read `.gx_deploy_secret`. Only after gx-api's `/v1/health` shows 14 clean days AND Sky says so.
 
 - **Today too (slice 4, 2026-11-25), same switch:** `todayViaApi_` asks gx-api's `/v1/sales/today`
   (the Closing Report, pulled by the Worker when older than the caller's age) for the viewer's live
